@@ -189,6 +189,7 @@ const ROUTES = [
   [/^#\/exam\/(\d+)$/, 'pageExam', '作答中'],
   [/^#\/result\/(\d+)$/, 'pageResult', '成绩报告'],
   [/^#\/learn$/, 'pageLearn', '学习分析'],
+  [/^#\/models$/, 'pageModels', 'AI 模型'],
   [/^#\/account$/, 'pageAccount', '账户与额度'],
 ];
 
@@ -231,13 +232,16 @@ function head(title, desc, acts) {
 async function pageOverview() {
   $('#view').innerHTML = '<div class="notice">正在加载…</div>';
   const d = await api('/bootstrap');
+  S.bootstrap = d;                      // 组卷/模型页要用里面的路由与能力
   S.balance = d.balance;
   $('#foot-bal').textContent = '额度 ' + S.balance + ' 点';
   const c = d.counts;
   const recent = d.recent || [];
-  const aiLine = d.ai && d.ai.enabled
-    ? '已接入 ' + esc(d.ai.provider) + ' / ' + esc(d.ai.model)
-    : '未接入模型，出题与评分全部走本地规则算法';
+  const aiProviders = (d.ai && d.ai.providers) || [];
+  const aiReady = aiProviders.filter((p) => p.configured);
+  const aiLine = aiReady.length
+    ? '已配置 ' + aiReady.length + ' 条模型通道（' + esc(aiReady.map((p) => p.name).join('、')) + '）'
+    : '未配置模型通道，出题与评分全部走本地规则算法';
   const caps = d.caps || {};
   const capList = ['docx', 'pdf', 'pptx', 'xlsx'].filter((k) => caps[k]).map((k) => k.toUpperCase());
   if (caps.ocr) capList.push('图片 OCR');
@@ -1122,3 +1126,151 @@ async function pageAccount() {
   if (t) { await boot(); }
   else { showAuth(); }
 })();
+
+/* ---------------------------------------------------------------- AI 模型中心 */
+async function pageModels() {
+  const [st, pv] = await Promise.all([api('/models'), api('/models/providers')]);
+  const budget = st.budget || {};
+  const used = Math.min(100, Math.round(((budget.spent_today || 0) / Math.max(0.01, budget.daily || 1)) * 100));
+
+  const provRows = (st.providers || []).map((p) => {
+    const state = p.breaker_open ? '<span class="chip bad">熔断中</span>'
+      : p.tier === 'local' ? '<span class="chip ok">本机可用</span>'
+      : p.configured ? '<span class="chip ok">已配置</span>' : '<span class="chip">未配置</span>';
+    const pool = p.pool_remaining == null ? '—' : p.pool_remaining + ' 次';
+    const tierTxt = p.tier === 'free' ? '平台免费额度' : p.tier === 'paid' ? '平台付费' : '本机';
+    return '<tr><td><b>' + esc(p.name) + '</b><div class="small muted">' + esc(p.model) +
+      ' · ' + esc(p.capabilities.join('/')) + '</div></td>' +
+      '<td class="small">' + tierTxt + '</td><td class="num">' + esc(pool) + '</td>' +
+      '<td>' + state + '</td></tr>';
+  }).join('');
+
+  const mineRows = (st.mine || []).map((r) => {
+    const st2 = r.status === 'active' ? '<span class="chip ok">启用</span>' : '<span class="chip">已停用</span>';
+    const ok = r.last_ok_at ? fmtTime(r.last_ok_at) : '—';
+    const err = r.last_error ? '<div class="small" style="color:var(--bad)">' + esc(r.last_error.slice(0, 60)) + '</div>' : '';
+    return '<tr><td><b>' + esc(r.label) + '</b><div class="small muted">' + esc(r.model) +
+      ' · ' + esc(r.base_url) + '</div>' + err + '</td>' +
+      '<td class="small">' + esc(r.masked) + '</td><td>' + st2 + '</td>' +
+      '<td class="num small">' + (r.daily_cap ? '¥' + r.daily_cap : '不限') + '</td>' +
+      '<td class="small muted">' + ok + '</td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="btn sm" data-test="' + r.id + '">测试</button> ' +
+        '<button class="btn sm ghost" data-toggle="' + r.id + '">' + (r.status === 'active' ? '停用' : '启用') + '</button> ' +
+        '<button class="btn sm Ghost" data-del="' + r.id + '">删除</button>' +
+      '</td></tr>';
+  }).join('');
+
+  $('#view').innerHTML = head('AI 模型',
+    '平台通道、我的 Key、本地模型三条路。Key 只在提交时发给后端，加密入库，页面只回显掩码。',
+    '<button class="btn" id="b-add-cred">添加我的 Key</button>') +
+
+    '<div class="grid2" style="align-items:start;margin-bottom:14px">' +
+      '<div class="card"><div class="card-h"><h3>平台通道</h3><span class="r sub">费用由平台额度承担</span></div>' +
+        '<table class="tb"><thead><tr><th>通道</th><th>类型</th><th class="num">剩余</th><th>状态</th></tr></thead>' +
+        '<tbody>' + provRows + '</tbody></table>' +
+        '<div class="notice" style="margin:12px 0 0">免费额度是供应商给的试用量，用完即停、不会自动转成付费；' +
+        '付费通道必须显式配置 Key 且有日预算上限。</div>' +
+      '</div>' +
+      '<div class="card"><div class="card-h"><h3>今日费用</h3><span class="r sub">平台侧硬预算</span></div>' +
+        '<div class="card-b">' +
+          '<div style="display:flex;justify-content:space-between;align-items:baseline">' +
+            '<b style="font-size:22px">¥' + (budget.spent_today || 0).toFixed(2) + '</b>' +
+            '<span class="small muted">上限 ¥' + (budget.daily || 0).toFixed(2) + ' · 剩余 ¥' + (budget.left || 0).toFixed(2) + '</span>' +
+          '</div>' +
+          '<div class="bar" style="margin-top:8px"><i style="width:' + used + '%"></i></div>' +
+          '<p class="small muted" style="margin-top:10px">超预算只影响付费通道，免费与本机通道照常；' +
+          '所有调用都记在用量明细里，可按 request_id 追。</p>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+
+    '<div class="card"><div class="card-h"><h3>我的模型（BYOK）</h3>' +
+      '<span class="r sub">' + (st.mine || []).length + ' 个</span></div>' +
+      ((st.mine || []).length ? '<table class="tb"><thead><tr><th>名称</th><th>密钥</th><th>状态</th>' +
+        '<th class="num">日预算</th><th>最近成功</th><th></th></tr></thead><tbody>' + mineRows + '</tbody></table>'
+        : '<div class="empty"><strong>还没有添加自己的 Key</strong>用你自己的模型账号跑出题与批改，费用记在你那边，平台不代付。</div>') +
+    '</div>' +
+
+    '<div class="card" style="margin-top:14px"><div class="card-h"><h3>任务路由</h3>' +
+      '<span class="r sub">按任务选能力</span></div><div class="card-b">' +
+      Object.keys(st.routes || {}).map((k) => '<div class="kv"><span class="k">' + esc(k) +
+        '</span><span>需要 ' + esc((st.routes[k] || []).join(' + ')) + '</span></div>').join('') +
+      '<p class="small muted" style="margin-top:10px">能力不匹配不路由：文本模型不接图片；不支持 JSON 的模型不接强结构化任务。' +
+      '失败按 429 / 5xx 退避重试，连续三次失败熔断 2 分钟。</p></div></div>';
+
+  $('#b-add-cred').onclick = () => credForm(pv.providers || []);
+
+  $$('[data-test]').forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    b.textContent = '测试中…';
+    try {
+      const r = await api('/models/credentials/' + b.dataset.test + '/test', { method: 'POST', timeout: 40000 });
+      toast('连接成功：' + (r.sample || 'ok').slice(0, 40));
+    } catch (e) {
+      toast(e.message, 7000);
+    }
+    render();
+  });
+  $$('[data-toggle]').forEach((b) => b.onclick = async () => {
+    const cur = (st.mine || []).find((x) => String(x.id) === b.dataset.toggle);
+    await api('/models/credentials/' + b.dataset.toggle,
+      { method: 'PATCH', body: { status: cur && cur.status === 'active' ? 'disabled' : 'active' } });
+    toast(cur && cur.status === 'active' ? '已停用' : '已启用');
+    render();
+  });
+  $$('[data-del]').forEach((b) => b.onclick = () => {
+    confirmBox('删除这个 Key？', '删除后无法恢复。已经用它跑过的记录会保留，但不会再被调用。', async () => {
+      await api('/models/credentials/' + b.dataset.del, { method: 'DELETE' });
+      toast('已删除');
+      render();
+    });
+  });
+}
+
+function credForm(providers) {
+  const opts = providers.map((p) => '<option value="' + p.provider_id + '" data-url="' + p.base_url +
+    '" data-model="' + p.default_model + '">' + esc(p.name) + '</option>').join('') +
+    '<option value="custom" data-url="" data-model="">自定义（OpenAI 兼容）</option>';
+  const tasks = Object.keys((S.bootstrap && S.bootstrap.ai && S.bootstrap.ai.routes) || {});
+  modal('添加我的模型',
+    '<div class="field"><label>通道</label><select id="c-provider">' + opts + '</select></div>' +
+    '<div class="field"><label>Base URL</label><input id="c-url" placeholder="https://…/v1"></div>' +
+    '<div class="field"><label>模型名</label><input id="c-model" placeholder="deepseek-chat"></div>' +
+    '<div class="field"><label>API Key</label><input id="c-secret" type="password" placeholder="只在提交时发给后端，加密入库"></div>' +
+    '<div class="field"><label>日预算（元，0 = 不限）</label><input id="c-cap" type="number" step="0.1" value="0"></div>' +
+    '<div class="field"><label>用途（不选 = 全部任务）</label><div id="c-tasks" style="display:flex;gap:12px;flex-wrap:wrap">' +
+      tasks.map((t) => '<label class="small"><input type="checkbox" value="' + esc(t) + '"> ' + esc(t) + '</label>').join('') +
+    '</div></div>' +
+    '<div class="notice" style="margin-top:4px">远程地址必须 https；本地模型填 http://127.0.0.1:11434/v1。' +
+    '内网 IP 与云元数据地址会被拒绝。</div>',
+    '<button class="btn" data-close>取消</button><button class="btn primary" id="c-save">保存</button>');
+
+  const sel = $('#c-provider');
+  const sync = () => {
+    const o = sel.options[sel.selectedIndex];
+    $('#c-url').value = o.dataset.url || '';
+    $('#c-model').value = o.dataset.model || '';
+  };
+  sel.onchange = sync;
+  sync();
+  $('#c-save').onclick = async () => {
+    const body = {
+      provider: sel.value,
+      base_url: $('#c-url').value.trim(),
+      model: $('#c-model').value.trim(),
+      secret: $('#c-secret').value.trim(),
+      daily_cap: Number($('#c-cap').value || 0),
+      tasks: $$('#c-tasks input:checked').map((x) => x.value),
+      label: ($('#c-model').value.trim() || '我的模型').slice(0, 24),
+    };
+    try {
+      await api('/models/credentials', { method: 'POST', body });
+      closeModal();
+      toast('已保存，建议点一次「测试」确认能连通');
+      render();
+    } catch (e) {
+      toast('保存失败：' + e.message, 6000);
+    }
+  };
+}
