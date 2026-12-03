@@ -165,6 +165,44 @@
     }
     if (rawPath === '/questions/generate' || rawPath === '/questions/publish-all' || rawPath === '/questions/dedupe') nope(rawPath);
 
+
+    // ---- AI 模型中心（只读演示：写操作会提示需要完整版）
+    if (rawPath === '/models') {
+      return { ok: true,
+        providers: [
+          { provider_id: 'ark', name: '火山方舟（免费额度）', tier: 'free',
+            model: 'doubao-seed-1-6-250615', capabilities: ['text', 'json'],
+            configured: false, pool_remaining: 50, breaker_open: false },
+          { provider_id: 'deepseek', name: 'DeepSeek', tier: 'paid', model: 'deepseek-chat',
+            capabilities: ['text', 'json'], configured: false, pool_remaining: null, breaker_open: false },
+          { provider_id: 'openai', name: 'OpenAI', tier: 'paid', model: 'gpt-4o-mini',
+            capabilities: ['text', 'json', 'vision'], configured: false, pool_remaining: null, breaker_open: false },
+          { provider_id: 'ollama', name: '本地 Ollama', tier: 'local', model: 'qwen2.5:7b',
+            capabilities: ['text', 'json'], configured: true, pool_remaining: null, breaker_open: false },
+        ],
+        budget: { daily: 2, spent_today: 0, left: 2 },
+        routes: { question_generate: ['text', 'json'], question_review: ['text', 'json'],
+                  grade_subjective: ['text', 'json'], explain: ['text'], ocr_layout: ['vision'] },
+        any_available: true,
+        mine: [{ id: 1, provider: 'deepseek', label: '我的 DeepSeek',
+                 base_url: 'https://api.deepseek.com/v1', model: 'deepseek-chat',
+                 masked: 'sk-••••••0xyz', capabilities: ['text', 'json'],
+                 tasks: [], daily_cap: 1.5, status: 'active', priority: 10,
+                 created_at: S.now, last_used_at: null, last_ok_at: null, last_error: null }],
+        byok_spent_today: 0 };
+    }
+    if (rawPath === '/models/providers') {
+      return { ok: true, providers: [
+        { provider_id: 'ark', name: '火山方舟（免费额度）', base_url: 'https://ark.cn-beijing.volces.com/api/v3',
+          default_model: 'doubao-seed-1-6-250615', tier: 'free', capabilities: ['text', 'json'] },
+        { provider_id: 'deepseek', name: 'DeepSeek', base_url: 'https://api.deepseek.com/v1',
+          default_model: 'deepseek-chat', tier: 'paid', capabilities: ['text', 'json'] },
+        { provider_id: 'openai', name: 'OpenAI', base_url: 'https://api.openai.com/v1',
+          default_model: 'gpt-4o-mini', tier: 'paid', capabilities: ['text', 'json', 'vision'] },
+        { provider_id: 'ollama', name: '本地 Ollama', base_url: 'http://127.0.0.1:11434/v1',
+          default_model: 'qwen2.5:7b', tier: 'local', capabilities: ['text', 'json'] },
+      ] };
+    }
     if (rawPath === '/papers') return {
       ok: true,
       papers: (D.papers || []).map((p) => Object.assign({}, p, {
