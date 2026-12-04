@@ -189,6 +189,7 @@ const ROUTES = [
   [/^#\/exam\/(\d+)$/, 'pageExam', '作答中'],
   [/^#\/result\/(\d+)$/, 'pageResult', '成绩报告'],
   [/^#\/learn$/, 'pageLearn', '学习分析'],
+  [/^#\/vocab$/, 'pageVocab', '词汇训练'],
   [/^#\/models$/, 'pageModels', 'AI 模型'],
   [/^#\/account$/, 'pageAccount', '账户与额度'],
 ];
@@ -1273,4 +1274,128 @@ function credForm(providers) {
       toast('保存失败：' + e.message, 6000);
     }
   };
+}
+
+/* ---------------------------------------------------------------- 词汇训练 */
+let VQ = { cards: [], idx: 0, busy: false, stat: null };
+
+async function pageVocab() {
+  const [st, wd] = await Promise.all([api('/vocab/stats'), api('/vocab/words')]);
+  VQ.stat = st;
+  const plan = st.plan || {};
+  const pct = (n) => Math.round((n / Math.max(1, st.learned)) * 100);
+  const week = st.week || [];
+  const maxN = Math.max(1, ...week.map((w) => w.n));
+
+  $('#view').innerHTML = head('词汇训练',
+    '双向背词：看英文答中文、看中文答英文。判定在服务端，答对答错都按间隔重复排下一次复习。',
+    '<button class="btn" id="b-vocab-add">加入一批词</button><button class="btn primary" id="b-vocab-start">开始今日练习</button>') +
+
+    '<div class="grid4" style="margin-bottom:14px">' +
+      '<div class="card"><div class="card-b"><div class="small muted">词库</div>' +
+        '<div style="font-size:24px;font-weight:600">' + st.pool + '</div>' +
+        '<div class="small muted">个义项可用</div></div></div>' +
+      '<div class="card"><div class="card-b"><div class="small muted">我的卡片</div>' +
+        '<div style="font-size:24px;font-weight:600">' + st.learned + '</div>' +
+        '<div class="small muted">双向计入</div></div></div>' +
+      '<div class="card"><div class="card-b"><div class="small muted">今日待复习</div>' +
+        '<div style="font-size:24px;font-weight:600">' + (plan.due || 0) + '</div>' +
+        '<div class="small muted">新词 ' + (plan.new || 0) + ' · 薄弱 ' + (plan.weak || 0) + '</div></div></div>' +
+      '<div class="card"><div class="card-b"><div class="small muted">已掌握</div>' +
+        '<div style="font-size:24px;font-weight:600;color:var(--ok)">' + st.mastered + '</div>' +
+        '<div class="small muted">掌握度 ≥ 0.8</div></div></div>' +
+    '</div>' +
+
+    '<div class="grid2" style="align-items:start">' +
+      '<div class="card"><div class="card-h"><h3>练习</h3><span class="r sub" id="vq-pos">—</span></div>' +
+        '<div class="card-b" id="vq-box"><div class="empty">点「开始今日练习」抽一批到期卡片。</div></div></div>' +
+      '<div class="card"><div class="card-h"><h3>近七天</h3><span class="r sub">作答次数</span></div>' +
+        '<div class="card-b">' +
+          (week.length ? week.map((w) => '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">' +
+            '<span class="small muted" style="width:76px">' + esc(w.d.slice(5)) + '</span>' +
+            '<div class="bar" style="flex:1"><i style="width:' + Math.round((w.n / maxN) * 100) + '%"></i></div>' +
+            '<span class="small" style="width:56px;text-align:right">' + w.n + ' 次 · 对 ' + (w.ok || 0) + '</span></div>').join('')
+            : '<div class="empty">还没有练习记录。</div>') +
+          '<p class="small muted" style="margin-top:10px">掌握度 = 间隔长度 + 连续正确 − 遗忘次数，' +
+          '用于展示与抽题权重，不是「精准记忆预测」。</p>' +
+        '</div></div>' +
+    '</div>' +
+
+    '<div class="card" style="margin-top:14px"><div class="card-h"><h3>词库</h3>' +
+      '<span class="r"><input id="v-search" placeholder="搜单词或释义" style="width:180px"></span></div>' +
+      '<div id="v-words" style="max-height:320px;overflow:auto">' +
+        (wd.words || []).slice(0, 60).map((w) => '<div class="kv"><span class="k">' + esc(w.word) +
+          ' <span class="small muted">' + esc(w.pos || '') + '</span></span><span>' + esc(w.meaning) + '</span></div>').join('') +
+      '</div></div>';
+
+  $('#b-vocab-start').onclick = () => startVocab();
+  $('#b-vocab-add').onclick = async () => {
+    const r = await api('/vocab/cards', { method: 'POST', body: { exam_profile: 'cet4' } });
+    toast('加入 ' + r.added + ' 张卡');
+    render();
+  };
+  $('#v-search').oninput = async (e) => {
+    const kw = e.target.value.trim();
+    const d = await api('/vocab/words?q=' + encodeURIComponent(kw));
+    $('#v-words').innerHTML = (d.words || []).slice(0, 80).map((w) =>
+      '<div class="kv"><span class="k">' + esc(w.word) + ' <span class="small muted">' + esc(w.pos || '') +
+      '</span></span><span>' + esc(w.meaning) + '</span></div>').join('');
+  };
+}
+
+async function startVocab(mode) {
+  const d = await api('/vocab/session?limit=20' + (mode ? '&mode=' + mode : ''));
+  if (!d.cards || !d.cards.length) {
+    $('#vq-box').innerHTML = '<div class="empty"><strong>' + esc(d.empty || '现在没有到期的卡') +
+      '</strong>换一批新词，或者明天再来。</div>';
+    return;
+  }
+  VQ.cards = d.cards;
+  VQ.idx = 0;
+  renderVocabCard();
+}
+
+function renderVocabCard() {
+  const c = VQ.cards[VQ.idx];
+  if (!c) {
+    $('#vq-box').innerHTML = '<div class="empty"><strong>这一批练完了</strong>去「词汇」页看今日统计，或再抽一批。</div>';
+    $('#vq-pos').textContent = '完成';
+    return;
+  }
+  $('#vq-pos').textContent = (VQ.idx + 1) + ' / ' + VQ.cards.length;
+  const dirTxt = c.direction === 'cn2en' ? '看中文，写英文' : '看英文，写中文';
+  $('#vq-box').innerHTML =
+    '<div class="small muted" style="margin-bottom:6px">' + dirTxt + ' · ' + esc(c.hint || '') + '</div>' +
+    '<div style="font-size:20px;font-weight:600;margin:10px 0 14px">' + esc(c.prompt) + '</div>' +
+    '<input id="vq-in" placeholder="在这里作答，回车提交" autocomplete="off" autofocus>' +
+    '<div id="vq-fb" class="notice" style="margin-top:12px;display:none"></div>' +
+    '<div style="margin-top:12px"><button class="btn primary" id="vq-go">提交</button></div>';
+  const inp = $('#vq-in');
+  inp.focus();
+  inp.onkeydown = (e) => { if (e.key === 'Enter') submitVocab(); };
+  $('#vq-go').onclick = submitVocab;
+}
+
+async function submitVocab() {
+  if (VQ.busy) return;
+  const c = VQ.cards[VQ.idx];
+  const inp = $('#vq-in');
+  if (!c || !inp) return;
+  VQ.busy = true;
+  try {
+    const r = await api('/vocab/answer', { method: 'POST', body: { card_id: c.card_id, input: inp.value } });
+    const fb = $('#vq-fb');
+    fb.style.display = '';
+    fb.className = 'notice ' + (r.correct ? '' : 'bad');
+    fb.innerHTML = (r.correct ? '<b>答对了</b>' : '<b>没答对</b>') +
+      (r.correct && r.matched && r.matched !== r.expected ? '（也可写作：' + esc(r.matched) + '）' : '') +
+      '<div class="small" style="margin-top:4px">' +
+      (r.correct ? '' : esc(r.hint) + ' · ') +
+      '下次复习 +' + r.interval + ' 天 · 掌握度 ' + r.mastery + '</div>';
+    VQ.idx += 1;
+    setTimeout(renderVocabCard, r.correct ? 650 : 1700);
+  } catch (e) {
+    toast(e.message);
+  }
+  VQ.busy = false;
 }
