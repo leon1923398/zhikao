@@ -1529,11 +1529,28 @@ async function pageVocab() {
 
     '<div class="card" style="margin-top:14px"><div class="card-h"><h3>词库</h3>' +
       '<span class="r"><input id="v-search" placeholder="搜单词或释义" style="width:180px"></span></div>' +
-      '<div id="v-words" style="max-height:320px;overflow:auto">' +
-        (wd.words || []).slice(0, 60).map((w) => '<div class="kv"><span class="k">' + esc(w.word) +
-          ' <span class="small muted">' + esc(w.pos || '') + '</span></span><span>' + esc(w.meaning) + '</span></div>').join('') +
+      '<div id="v-words" style="max-height:360px;overflow:auto">' +
+        (wd.words || []).slice(0, 60).map((w) => {
+          const syn = (w.links || []).filter((l) => l.relation === 'synonym').slice(0, 3)
+            .map((l) => l.related);
+          const fam = (w.links || []).filter((l) => l.relation === 'family').slice(0, 2)
+            .map((l) => l.related);
+          // 内联 onclick：这段列表会在多处被重新渲染，委托绑定容易丢
+          return '<div class="kv" style="cursor:pointer" data-word="' + esc(w.word) + '"' +
+            ' onclick="showVocabWord(this.dataset.word).catch(function(e){toast(e.message)})">' +
+            '<span class="k">' + esc(w.word) + ' <span class="small muted">' + esc(w.pos || '') + '</span></span>' +
+            '<span>' + esc(w.meaning) +
+            (syn.length ? '<span class="small muted" style="display:block;margin-top:2px">近义 ' +
+              esc(syn.join(' / ')) + '</span>' : '') +
+            (fam.length ? '<span class="small muted" style="display:block;font-size:11px">词族 ' +
+              esc(fam.join(' / ')) + '</span>' : '') +
+            '</span></div>';
+        }).join('') +
       '</div></div>';
 
+  $$('#v-words [data-word]').forEach((el) => el.onclick = () => {
+    showVocabWord(el.getAttribute('data-word')).catch((e) => toast(e.message));
+  });
   $('#b-vocab-start').onclick = () => startVocab('due');
   $$('[data-vm]').forEach((b) => b.onclick = () => startVocab(b.getAttribute('data-vm')));
   $('#b-vocab-add').onclick = async () => {
@@ -1587,6 +1604,33 @@ function renderVocabCard() {
   $('#vq-go').onclick = submitVocab;
 }
 
+
+/** 一个词的画像：释义 + 同义/词族/形近 + 我这张卡到哪一步。 */
+async function showVocabWord(word) {
+  const d = await api('/vocab/word/' + encodeURIComponent(word));
+  const block = (title, arr, hint) => {
+    if (!arr || !arr.length) return '';
+    return '<div style="margin-top:12px"><div class="small muted" style="margin-bottom:6px">' +
+      esc(title) + (hint ? ' · ' + esc(hint) : '') + '</div><div>' +
+      arr.slice(0, 18).map((x) => '<span class="chip" style="margin:0 6px 6px 0">' +
+        esc(x.related) + (x.pos ? ' <span class="small muted">' + esc(x.pos) + '</span>' : '') +
+        '</span>').join('') + '</div></div>';
+  };
+  const meanings = (d.senses || []).map((x) =>
+    '<div class="kv"><span class="k">' + esc(x.pos || '') + '</span><span>' + esc(x.meaning) +
+    (x.example ? '<span class="small muted" style="display:block">' + esc(x.example) + '</span>' : '') +
+    '</span></div>').join('');
+  modal('「' + word + '」· ' + esc(d.stage_cn || '陌生'),
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">' +
+      '<span class="chip">' + esc(d.stage_cn) + '</span>' +
+      '<span class="chip">记忆强度 ' + d.memory_strength + ' / 10</span>' +
+      '<span class="chip">间隔 ' + d.stability + ' 天</span>' +
+      '<span class="chip">' + d.card_count + ' 张卡</span></div>' +
+    meanings + block('同义（来自 WordLink 词图）', d.links.synonym) +
+    block('词族', d.links.family) + block('形近词', d.links.lookalike, '容易看混'),
+    '<button class="btn" data-close>关闭</button>');
+}
+
 async function submitVocab() {
   if (VQ.busy) return;
   const c = VQ.cards[VQ.idx];
@@ -1602,7 +1646,10 @@ async function submitVocab() {
       (r.correct && r.matched && r.matched !== r.expected ? '（也可写作：' + esc(r.matched) + '）' : '') +
       '<div class="small" style="margin-top:4px">' +
       (r.correct ? '' : esc(r.hint) + ' · ') +
-      '下次复习 +' + r.interval + ' 天 · 掌握度 ' + r.mastery + '</div>';
+      (r.promoted ? '升到「' + esc(r.stage_cn) + '」 · ' : '阶段「' + esc(r.stage_cn) + '」 · ') +
+      (r.correct ? '下次复习 +' + Math.max(1, Math.round(r.interval)) + ' 天'
+                 : (r.interval < 1 ? '10 分钟后重现' : '明天再来')) +
+      ' · 掌握度 ' + r.mastery + '</div>';
     VQ.idx += 1;
     setTimeout(renderVocabCard, r.correct ? 650 : 1700);
   } catch (e) {
