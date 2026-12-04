@@ -1277,7 +1277,11 @@ async function pageProgramming() {
       '<div class="small muted">' + esc(p.platform) + ' · ' + esc(p.external_id) + '</div></td>' +
       '<td><span class="chip ' + cls + '">' + diff + '</span></td>' +
       '<td class="small muted">' + (p.solved_count ? p.solved_count.toLocaleString() + ' 人通过' : '—') + '</td>' +
-      '<td class="small muted">' + (p.tags || []).slice(0, 3).join(' / ') + '</td></tr>';
+      '<td class="small muted">' + (p.tags || []).slice(0, 3).join(' / ') + '</td>' +
+      '<td class="small" style="white-space:nowrap">' + ((p.links || []).slice(0, 3).map((l) =>
+        '<a href="' + esc(l.url) + '" target="_blank" rel="noopener" title="去' + esc(l.name) +
+        '搜「' + esc(l.q) + '」" style="margin-right:8px;color:var(--brand)">' + esc(l.name) + '</a>').join('') || '—') +
+      '</td></tr>';
   }).join('');
 
   const road = (d.roadmap || []).map((r, i) =>
@@ -1293,11 +1297,25 @@ async function pageProgramming() {
       stat((d.roadmap || []).length, '训练专题', '按难度递进') +
       stat(last ? fmtTime(last) : '—', '最近同步', health) +
     '</div>' +
+    '<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>平台直达</h3>' +
+      '<span class="r sub">这些站没有公开题库 API，点进去是它们的题库或搜索结果，题面在原站</span></div>' +
+      '<div class="card-b"><div class="grid3">' +
+      (d.platforms || []).map((p) =>
+        '<div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px">' +
+        '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
+        '<b style="font-size:13.5px">' + esc(p.name) + '</b>' +
+        '<span class="chip sm">' + esc(p.lang === "zh" ? "中文" : "EN") + '</span>' +
+        (p.indexed ? '<span class="chip ok sm">已索引</span>' : '') + '</div>' +
+        '<div class="small muted" style="margin-bottom:8px;line-height:1.5">' + esc(p.note) + '</div>' +
+        '<a class="btn sm" href="' + esc(p.home) + '" target="_blank" rel="noopener">题库入口</a> ' +
+        '<a class="btn sm ghost" href="' + esc((p.search || "").replace("{q}", "动态规划")) +
+        '" target="_blank" rel="noopener">试搜一个</a></div>').join('') +
+      '</div></div></div>' +
     '<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>训练路线</h3>' +
       '<span class="r sub">按专题推进，点题目去代码平台刷</span></div><div class="card-b">' + road + '</div></div>' +
     '<div class="card"><div class="card-h"><h3>题目索引</h3>' +
       '<span class="r sub">按难度升序；外链打不开会标 blocked，不代表题目不存在</span></div>' +
-      (rows ? '<table class="tb"><thead><tr><th></th><th>题目</th><th>难度</th><th>通过数</th><th>标签</th></tr></thead><tbody>' +
+      (rows ? '<table class="tb"><thead><tr><th></th><th>题目</th><th>难度</th><th>通过数</th><th>标签</th><th>同类题</th></tr></thead><tbody>' +
         rows + '</tbody></table>'
         : '<div class="empty"><b>还没有索引</b>点上面的「同步 Codeforces」拉一批回来。</div>') + '</div>';
 
