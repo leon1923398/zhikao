@@ -514,58 +514,138 @@ textarea.blank-in { min-height: 66px; resize: vertical; }
 #v-words .kv:last-child { border-bottom: 0; }
 #v-words .k { min-width: 150px; }
 
-/* ---------------------------------------------------------------- 终身 VIP 欢迎页 */
-.vip-wrap {
+/* ---------------------------------------------------------------- 终身 VIP 加冕页 */
+.vip-stage {
   position: fixed; inset: 0; z-index: 95; display: grid; place-items: center;
-  background: radial-gradient(circle at 50% 28%, rgba(122, 88, 18, .62), rgba(14, 13, 11, .9));
-  backdrop-filter: blur(4px); animation: vip-fade .28s ease-out;
+  overflow: hidden; animation: vip-fade .3s ease-out;
+  background:
+    radial-gradient(ellipse 62% 48% at 50% 40%, rgba(42, 74, 132, .55), transparent 70%),
+    radial-gradient(ellipse 90% 60% at 50% 100%, rgba(198, 146, 44, .16), transparent 72%),
+    radial-gradient(ellipse at 50% 42%, #0f1a2e 0%, #0a1120 48%, #04070d 100%);
 }
 @keyframes vip-fade { from { opacity: 0 } to { opacity: 1 } }
-.vip-card {
-  position: relative; width: min(452px, 92vw); padding: 46px 32px 28px; border-radius: 24px;
-  text-align: center; color: #513508; overflow: hidden;
-  background: linear-gradient(158deg, #fffdf5 0%, #fff0c0 38%, #f8d47a 78%, #eebd52 100%);
-  box-shadow: 0 32px 90px rgba(70, 44, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .95),
-              inset 0 -2px 0 rgba(180, 130, 20, .18);
-  animation: vip-pop .42s cubic-bezier(.2, .9, .3, 1.3);
+.vip-stage::after {          /* 底部舞台光 */
+  content: ""; position: absolute; left: 50%; bottom: -14%; width: 1100px; height: 340px;
+  transform: translateX(-50%); pointer-events: none;
+  background: radial-gradient(ellipse at 50% 100%, rgba(255, 205, 110, .28), transparent 68%);
+  filter: blur(6px);
 }
-@keyframes vip-pop { from { transform: translateY(14px) scale(.94); opacity: 0 } to { transform: none; opacity: 1 } }
-.vip-card::before {
-  content: ""; position: absolute; width: 460px; height: 460px; left: 50%; top: -300px;
-  transform: translateX(-50%); border-radius: 50%; pointer-events: none;
-  background: radial-gradient(circle, rgba(255, 255, 255, .85), rgba(255, 255, 255, 0) 62%);
+
+.vip-panel {
+  position: relative; width: min(660px, 92vw); padding: 96px 52px 44px; border-radius: 26px;
+  text-align: center; isolation: isolate;
+  background: linear-gradient(168deg, rgba(30, 43, 70, .93) 0%, rgba(14, 21, 36, .96) 55%, rgba(9, 14, 25, .98) 100%);
+  box-shadow: 0 40px 120px rgba(0, 0, 0, .72), 0 0 90px rgba(255, 190, 80, .14),
+              inset 0 1px 0 rgba(255, 236, 190, .28);
+  animation: vip-rise .5s cubic-bezier(.19, .9, .28, 1.15);
 }
-.vip-crown { width: 62px; height: 62px; color: #a9741a; margin: 0 auto 6px; position: relative;
-  display: block; }
-.vip-crown svg { width: 100%; height: 100%; display: block; }
-.vip-kicker {
-  font-size: 10.5px; letter-spacing: .32em; text-transform: uppercase;
-  color: #a8823a; font-weight: 600; position: relative;
+@keyframes vip-rise { from { transform: translateY(22px) scale(.965); opacity: 0 } to { transform: none; opacity: 1 } }
+/* 渐变金边：用 mask 挖出 1px 环，比 border-image 稳 */
+.vip-panel::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  background: linear-gradient(178deg, rgba(255, 224, 150, .95), rgba(176, 124, 32, .18) 42%,
+              rgba(255, 214, 128, .55) 74%, rgba(255, 236, 190, .9));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
 }
-.vip-title {
-  margin: 8px 0 2px; font-size: 34px; letter-spacing: .06em; font-weight: 700; position: relative;
-  background: linear-gradient(180deg, #7a4f06, #b8801f 58%, #8a5c0d);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
+.vip-x {
+  position: absolute; top: 16px; right: 18px; width: 30px; height: 30px; border-radius: 8px;
+  border: 0; background: transparent; color: rgba(226, 206, 160, .72); font-size: 20px;
+  line-height: 1; cursor: pointer; transition: color .16s, background .16s;
 }
-.vip-sub { margin: 10px 0 0; font-size: 15px; line-height: 1.7; color: #6b4a12; position: relative; }
-.vip-sub b { color: #8a3d06; font-size: 18px; letter-spacing: .04em; }
-.vip-perk {
-  margin: 18px auto 0; display: inline-flex; gap: 8px; align-items: center;
-  padding: 6px 14px; border-radius: 999px; font-size: 12.5px; color: #7a5410;
-  background: rgba(255, 255, 255, .58); border: 1px solid rgba(190, 150, 60, .38); position: relative;
+.vip-x:hover { color: #ffe6a8; background: rgba(255, 220, 140, .1); }
+
+/* 皇冠 + 光环 */
+.vip-crown-wrap { position: absolute; top: -74px; left: 50%; transform: translateX(-50%);
+  width: 230px; height: 150px; pointer-events: none; }
+.vip-crown-wrap svg { width: 100%; height: 100%; display: block;
+  filter: drop-shadow(0 10px 26px rgba(255, 186, 66, .45)); }
+.vip-halo {
+  position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%);
+  width: 300px; height: 62px; border-radius: 50%; pointer-events: none;
+  border: 1.5px solid rgba(255, 214, 130, .5);
+  box-shadow: 0 0 34px rgba(255, 196, 90, .38), inset 0 0 26px rgba(255, 196, 90, .18);
+  filter: blur(.3px);
 }
-.vip-btn {
-  margin-top: 22px; width: 100%; height: 44px; border: 0; border-radius: 12px; cursor: pointer;
-  font: inherit; font-size: 15px; font-weight: 600; color: #fff8e6; position: relative;
-  background: linear-gradient(180deg, #b5811f, #8a5c0d);
-  box-shadow: 0 10px 24px rgba(120, 82, 8, .38); transition: transform .16s, box-shadow .16s;
+.vip-ribbon {
+  position: absolute; width: 420px; height: 150px; pointer-events: none; opacity: .55;
+  background: linear-gradient(90deg, transparent, rgba(255, 216, 138, .55), rgba(255, 236, 190, .16), transparent);
+  filter: blur(2px);
 }
-.vip-btn:hover { transform: translateY(-1px); box-shadow: 0 14px 30px rgba(120, 82, 8, .46); }
+.vip-ribbon.l { left: -300px; top: 46%; transform: rotate(-9deg); border-radius: 50%; }
+.vip-ribbon.r { right: -300px; top: 46%; transform: rotate(9deg); border-radius: 50%; }
+
+/* 钻石粒子 */
 .vip-spark {
-  position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #fff;
-  box-shadow: 0 0 10px 2px rgba(255, 236, 170, .95); animation: vip-twinkle 2.6s ease-in-out infinite;
+  position: absolute; width: 11px; height: 11px; pointer-events: none;
+  background: linear-gradient(135deg, #fffdf0, #ffd27a 55%, #b98524);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  animation: vip-float 6.5s ease-in-out infinite;
+  filter: drop-shadow(0 0 7px rgba(255, 210, 120, .85));
 }
-@keyframes vip-twinkle { 0%, 100% { opacity: .12; transform: scale(.7) } 50% { opacity: .95; transform: scale(1.15) } }
+@keyframes vip-float {
+  0%, 100% { transform: translateY(0) rotate(0deg); opacity: .35 }
+  50% { transform: translateY(-16px) rotate(16deg); opacity: .95 }
+}
+@keyframes vip-twinkle { 0%, 100% { opacity: .2 } 50% { opacity: .9 } }
+
+/* 文案 */
+.vip-kicker {
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  font-size: 12px; letter-spacing: .38em; color: #d9bc82; font-weight: 500;
+  text-transform: uppercase; position: relative;
+}
+.vip-kicker::before, .vip-kicker::after {
+  content: ""; width: 54px; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(226, 190, 122, .8), transparent);
+}
+.vip-h1 {
+  margin: 10px 0 20px; font-size: clamp(46px, 8vw, 76px); line-height: 1.02; font-weight: 800;
+  letter-spacing: .04em; font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  background: linear-gradient(176deg, #fffbe8 4%, #ffe7a8 26%, #e5b455 52%, #b9871f 72%, #ffe9b0 96%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 3px 0 rgba(86, 54, 6, .55)) drop-shadow(0 0 26px rgba(255, 196, 90, .35));
+  position: relative;
+}
+.vip-pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 18px; margin-bottom: 20px;
+  border-radius: 999px; font-size: 13.5px; color: #f4dda6;
+  background: rgba(255, 214, 130, .08); border: 1px solid rgba(230, 190, 120, .42);
+  box-shadow: inset 0 0 18px rgba(255, 200, 100, .12);
+}
+.vip-pill i { width: 8px; height: 8px; background: linear-gradient(135deg,#fff4d0,#e0b055);
+  clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%); }
+.vip-welcome {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  font-size: 21px; color: #f6e2b4; letter-spacing: .02em; margin: 0 0 10px; font-weight: 600;
+}
+.vip-welcome svg { width: 20px; height: 20px; color: #e8bd6a; flex: none; }
+.vip-sub2 {
+  margin: 0 auto 26px; font-size: 13px; color: #9db0cb; letter-spacing: .06em;
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+}
+.vip-sub2::before, .vip-sub2::after {
+  content: ""; width: 68px; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(160, 180, 210, .5), transparent);
+}
+.vip-cta {
+  width: min(400px, 100%); height: 54px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 16px; font-weight: 600; letter-spacing: .06em; color: #4a2f05;
+  border: 1.5px solid rgba(255, 236, 180, .9); position: relative; overflow: hidden;
+  background: linear-gradient(180deg, #ffeeb8 0%, #f3cf7e 42%, #dfa93f 100%);
+  box-shadow: 0 14px 34px rgba(224, 168, 60, .34), inset 0 1px 0 rgba(255, 255, 255, .8);
+  transition: transform .16s, box-shadow .16s, filter .16s;
+}
+.vip-cta:hover { transform: translateY(-2px); filter: brightness(1.06);
+  box-shadow: 0 20px 44px rgba(224, 168, 60, .46), inset 0 1px 0 rgba(255, 255, 255, .9); }
+.vip-cta:active { transform: translateY(0); }
+.vip-foot { margin-top: 14px; font-size: 11.5px; color: #7d8ba3; letter-spacing: .04em; }
+
+@media (max-width: 560px) {
+  .vip-panel { padding: 82px 24px 32px; }
+  .vip-crown-wrap { width: 176px; height: 116px; top: -58px; }
+  .vip-welcome { font-size: 17px; }
+}
 
 /* VIP 徽章 */
 .vip-badge {
