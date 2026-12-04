@@ -1020,30 +1020,90 @@ const CROWN = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke
   'stroke-linejoin="round" stroke-linecap="round"><path d="M7 36h34l-2.6-17-8.4 6.2L24 12l-6 13.2L9.6 19z"/>' +
   '<path d="M9 41h30"/></svg>';
 
-/** 注册时用了终身 VIP 邀请码，给一个像样的开场，而不是一句 toast。 */
+/* 加冕页顶部那只大皇冠：三尖 + 宝石 + 月桂，纯 SVG，无图片资源 */
+const BIG_CROWN = `
+<svg viewBox="0 0 230 150" aria-hidden="true">
+  <defs>
+    <linearGradient id="vg1" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#fffbe6"/><stop offset=".34" stop-color="#ffe08f"/>
+      <stop offset=".62" stop-color="#e0ac45"/><stop offset="1" stop-color="#8e5f12"/>
+    </linearGradient>
+    <linearGradient id="vg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#bfe4ff"/><stop offset="1" stop-color="#2b62c4"/>
+    </linearGradient>
+    <linearGradient id="vg3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff6d2"/><stop offset="1" stop-color="#c9932d"/>
+    </linearGradient>
+  </defs>
+  <!-- 底层细光环 -->
+  <ellipse cx="115" cy="126" rx="112" ry="17" fill="none"
+           stroke="url(#vg3)" stroke-width="1.6" opacity=".45"/>
+  <!-- 两侧月桂 -->
+  <g stroke="url(#vg1)" stroke-width="2.2" fill="none" opacity=".9">
+    <path d="M30 118c-12-9-18-22-19-36"/>
+    <path d="M30 118c-14 1-25-6-31-18"/>
+    <path d="M200 118c12-9 18-22 19-36"/>
+    <path d="M200 118c14 1 25-6 31-18"/>
+  </g>
+  <!-- 皇冠主体 -->
+  <path d="M56 112 L44 54 L84 80 L115 26 L146 80 L186 54 L174 112 Z"
+        fill="url(#vg1)" stroke="#8a5c12" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- 尖顶宝石 -->
+  <circle cx="115" cy="26" r="4.4" fill="url(#vg2)" stroke="#f3e3b6" stroke-width="1.4"/>
+  <circle cx="44" cy="54" r="3.4" fill="url(#vg2)" stroke="#f3e3b6" stroke-width="1.2"/>
+  <circle cx="186" cy="54" r="3.4" fill="url(#vg2)" stroke="#f3e3b6" stroke-width="1.2"/>
+  <!-- 中央蓝宝石 -->
+  <path d="M115 74l11 11-11 13-11-13z" fill="url(#vg2)" stroke="#e8f3ff" stroke-width="1.5"/>
+  <!-- 冠带 -->
+  <rect x="52" y="112" width="126" height="15" rx="7.5"
+        fill="url(#vg1)" stroke="#8a5c12" stroke-width="2.2"/>
+  <circle cx="80" cy="119.5" r="3" fill="url(#vg2)"/>
+  <circle cx="115" cy="119.5" r="3.4" fill="url(#vg2)"/>
+  <circle cx="150" cy="119.5" r="3" fill="url(#vg2)"/>
+  <!-- 高光 -->
+  <path d="M70 100l12-24" stroke="rgba(255,255,255,.55)" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M160 100l-12-24" stroke="rgba(255,255,255,.4)" stroke-width="2.2" stroke-linecap="round"/>
+</svg>`;
+
+const MINI_CROWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+  'stroke-linejoin="round"><path d="M3 18h18l-1.4-9-4.6 3.4L12 5 9 12.4 4.4 9z"/></svg>';
+
+/** 用了终身 VIP 邀请码注册，给一个像样的加冕页。 */
 function showVipWelcome(info) {
-  const wrap = document.createElement('div');
-  wrap.className = 'vip-wrap';
-  const sparks = Array.from({ length: 10 }, (_, i) =>
-    '<i class="vip-spark" style="left:' + (6 + i * 9.4) + '%;top:' +
-    (10 + (i % 4) * 21) + '%;animation-delay:' + (i * 0.23).toFixed(2) + 's"></i>').join('');
-  wrap.innerHTML =
-    '<div class="vip-card">' + sparks +
-      '<div class="vip-crown">' + CROWN + '</div>' +
+  const stage = document.createElement('div');
+  stage.className = 'vip-stage';
+  const sparks = [[8, 18, 0], [16, 62, .9], [11, 78, 1.7], [88, 22, .4], [92, 66, 1.3],
+                  [84, 84, 2.1], [46, 12, 1.1], [58, 90, .6], [72, 14, 1.9], [26, 40, 2.4]]
+    .map(([x, y, d]) => '<i class="vip-spark" style="left:' + x + '%;top:' + y +
+      '%;animation-delay:' + d + 's"></i>').join('');
+  stage.innerHTML =
+    '<i class="vip-ribbon l"></i><i class="vip-ribbon r"></i>' + sparks +
+    '<div class="vip-panel">' +
+      '<div class="vip-crown-wrap">' + BIG_CROWN + '<i class="vip-halo"></i></div>' +
+      '<button class="vip-x" id="vip-x" aria-label="关闭">×</button>' +
       '<div class="vip-kicker">Lifetime Membership</div>' +
-      '<h2 class="vip-title">终身 VIP</h2>' +
-      '<p class="vip-sub">恭喜你成为终身VIP<br><b>欢迎欣欣学姐！</b></p>' +
-      '<div class="vip-perk">' + esc(info.note || '终身 VIP') + ' · 额度不设限</div>' +
-      '<button class="vip-btn" id="vip-go">开始使用</button>' +
+      '<h1 class="vip-h1">终身 VIP</h1>' +
+      '<div class="vip-pill"><i></i>' + esc(info.headline || '你已成功成为终身 VIP') + '</div>' +
+      '<p class="vip-welcome">' + MINI_CROWN +
+        '<span>' + esc(info.greeting || '欢迎加入，尊贵的欣欣学姐') + '</span>' + MINI_CROWN + '</p>' +
+      '<p class="vip-sub2">解锁更强大的学习体验，开启智慧之旅</p>' +
+      '<button class="vip-cta" id="vip-go">开始使用 ›</button>' +
+      '<div class="vip-foot">' + esc(info.note || '额度不设限 · 永久有效') + '</div>' +
     '</div>';
-  document.body.appendChild(wrap);
+  document.body.appendChild(stage);
+  document.body.style.overflow = 'hidden';
   const close = () => {
-    wrap.style.transition = 'opacity .22s';
-    wrap.style.opacity = '0';
-    setTimeout(() => wrap.remove(), 220);
+    document.body.style.overflow = '';
+    stage.style.transition = 'opacity .24s';
+    stage.style.opacity = '0';
+    setTimeout(() => stage.remove(), 240);
   };
-  wrap.querySelector('#vip-go').onclick = close;
-  wrap.onclick = (e) => { if (e.target === wrap) close(); };
+  stage.querySelector('#vip-go').onclick = close;
+  stage.querySelector('#vip-x').onclick = close;
+  stage.onclick = (e) => { if (e.target === stage) close(); };
+  document.addEventListener('keydown', function esc2(ev) {
+    if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', esc2); }
+  });
 }
 
 /* ---------------------------------------------------------------- 结果 */
