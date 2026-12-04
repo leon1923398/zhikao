@@ -521,3 +521,8 @@ textarea.blank-in { min-height: 66px; resize: vertical; }
 #demo-banner b { color: #7a5a12; }
 #demo-banner code { background: #fff; padding: 1px 5px; border-radius: 4px; border: 1px solid #f0dfbe; }
 #demo-banner .x { float: right; cursor: pointer; color: #a98a4a; padding: 0 4px; }
+
+/* 词汇词库列表：紧凑但要有分隔，否则一坨 */
+#v-words .kv { padding: 9px 2px; border-bottom: 1px solid var(--line); }
+#v-words .kv:last-child { border-bottom: 0; }
+#v-words .k { min-width: 150px; }
