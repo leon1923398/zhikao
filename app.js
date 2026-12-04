@@ -190,6 +190,7 @@ const ROUTES = [
   [/^#\/result\/(\d+)$/, 'pageResult', '成绩报告'],
   [/^#\/learn$/, 'pageLearn', '学习分析'],
   [/^#\/vocab$/, 'pageVocab', '词汇训练'],
+  [/^#\/programming$/, 'pageProgramming', '编程训练'],
   [/^#\/models$/, 'pageModels', 'AI 模型'],
   [/^#\/account$/, 'pageAccount', '账户与额度'],
 ];
@@ -473,6 +474,7 @@ async function pageQuestions() {
       '<select id="f-type" class="btn sm"><option value="">全部题型</option><option value="choice">单选</option>' +
       '<option value="blank">填空</option><option value="judge">判断</option><option value="short">简答</option></select> ' +
       '<button class="btn sm" id="b-dedupe">查重</button> ' +
+      '<button class="btn sm" id="b-rv-all">批量过审</button> ' +
       '<button class="btn sm primary" id="b-pub-all">批量发布</button></span></div>' +
       '<div id="q-list"><div class="empty">加载中…</div></div></div>';
 
@@ -501,11 +503,49 @@ async function pageQuestions() {
   }
   $('#f-status').onchange = loadQuestions;
   $('#f-type').onchange = loadQuestions;
+  // 先 dry-run 看清哪些会被跳过，再让人决定要不要执行 —— 批量操作不该一键梭哈
+  $('#b-rv-all').onclick = async () => {
+    const lic = await pickLicense();
+    if (!lic) return;
+    try {
+      const r = await api('/questions/bulk-review', { method: 'POST',
+        body: { license_type: lic, note: '题库页批量过审' } });
+      const skip = (r.skipped || []).length;
+      toast('过审 ' + r.passed + ' 道' + (skip ? '，跳过 ' + skip + ' 道（许可类型为 unknown）' : ''), 5000);
+      render();
+    } catch (e) { toast(e.message, 5000); }
+  };
   $('#b-pub-all').onclick = async () => {
-    const r = await api('/questions/publish-all', { method: 'POST', body: {} }).catch(() => null);
-    if (!r) return;
-    toast(`发布 ${r.published || 0} 道` + (r.rejected ? `，${r.rejected} 道未过质量检查` : ''));
-    render();
+    let dry;
+    try {
+      dry = await api('/questions/bulk-publish', { method: 'POST', body: { dry_run: true } });
+    } catch (e) { toast(e.message); return; }
+    const sum = dry.summary || {};
+    const rows = (dry.items || []).slice(0, 30).map((it) => {
+      const cls = it.verdict === 'ok' ? 'ok' : it.verdict === 'already' ? '' : 'warn';
+      return '<div class="kv"><span class="k">#' + it.id + '</span><span>' + esc((it.stem || '').slice(0, 36)) +
+        '</span><span class="chip ' + cls + '">' + (VERDICT_CN[it.verdict] || it.verdict) + '</span>' +
+        (it.reason ? '<span class="small muted">' + esc(it.reason) + '</span>' : '') + '</div>';
+    }).join('');
+    modal('批量发布预览（dry-run）',
+      '<div class="notice">这次什么都不会写入。候选 ' + dry.total + ' 道，可发布 <b>' + (dry.would_publish || 0) + '</b> 道。</div>' +
+      '<div class="kvlist">' + (rows || '<div class="empty">没有待处理的题</div>') + '</div>' +
+      (sum.review_skipped || sum.license_skipped
+        ? '<div class="notice warn">' + (sum.review_skipped ? sum.review_skipped + ' 道审核未走完；' : '') +
+          (sum.license_skipped ? sum.license_skipped + ' 道来源授权未核验；' : '') + '这些不会被发布。</div>'
+        : ''),
+      '<button class="btn" data-close>取消</button>' +
+      (dry.would_publish ? '<button class="btn primary" id="b-do-pub">确认发布 ' + dry.would_publish + ' 道</button>'
+                         : '<button class="btn" disabled>没有可发布的题</button>'));
+    const go = document.getElementById('b-do-pub');
+    if (go) go.onclick = async () => {
+      try {
+        const r = await api('/questions/bulk-publish', { method: 'POST', body: { dry_run: false } });
+        toast('已发布 ' + r.published + ' 道');
+        closeModal();
+        render();
+      } catch (e) { toast(e.message); }
+    };
   };
   $('#b-dedupe').onclick = async () => {
     try {
@@ -561,36 +601,55 @@ async function loadQuestions() {
 
 
 /** 一道题在列表里只显示一个主状态，优先级：驳回 > 已发布 > 待审 > 草稿。 */
+const HEALTH_CN = {
+  active: '可访问', redirected: '已跳转', login_required: '需要登录',
+  rate_limited: '限流', not_found: '不存在', blocked: '连不上', unknown: '未检测',
+};
+
+const VERDICT_CN = {
+  ok: '可发布', already: '已发布', review_skipped: '审核未走完',
+  license_skipped: '授权未核验', quality_failed: '质量不过关', deleted: '已删除',
+};
+
+const RV_CN = {
+  published: '三段审核已通过', pending_source: '待来源与授权审核',
+  pending_content: '待内容质量审核', pending_publish: '待发布审核',
+  rejected: '已驳回', pending: '待来源与授权审核',
+};
+
+/**
+ * 一道题在列表里只出一个主状态。
+ * legacy_compat（迁移兼容放行）必须单独标出来 —— 它不是人审过的题，
+ * 显示成「已发布」会让审核看起来形同虚设。
+ */
 function qStatusChip(q) {
-  const rv = q.review_state || 'pending';
+  const rv = q.review_state || 'pending_source';
   if (rv === 'rejected') return '<span class="chip bad">已驳回</span>';
-  if (rv === 'revise') return '<span class="chip warn">待修改</span>';
-  if (q.status === 'published' && rv === 'passed') return '<span class="chip ok">已发布</span>';
+  if (q.legacy_compat && q.status === 'published') {
+    return '<span class="chip warn" title="迁移时放行的存量题，没有人工审核记录">历史兼容放行·待复核</span>';
+  }
+  if (q.status === 'published' && rv === 'published') return '<span class="chip ok">已发布</span>';
   if (q.status === 'published') return '<span class="chip warn">已发布·未过审</span>';
   if (q.status === 'rejected') return '<span class="chip bad">质量不过关</span>';
-  if (rv === 'passed') return '<span class="chip info">已过审·未发布</span>';
-  if (q.status === 'review') return '<span class="chip warn">待审</span>';
-  return '<span class="chip">草稿</span>';
+  if (rv === 'published') return '<span class="chip info">已过审·未发布</span>';
+  return '<span class="chip">' + (RV_CN[rv] || '草稿') + '</span>';
 }
-
-const RV_CN = { pending: '未审', passed: '已过审', rejected: '已驳回', revise: '待修改' };
 
 function rvChip(st) {
-  const k = st || 'pending';
-  const cls = k === 'passed' ? 'ok' : k === 'rejected' ? 'bad' : k === 'revise' ? 'warn' : '';
-  return '<span class="chip ' + cls + '">' + (RV_CN[k] || k) + '</span>';
+  const cls = st === 'published' ? 'ok' : st === 'rejected' ? 'bad' : st && st.indexOf('pending') === 0 ? 'warn' : '';
+  return '<span class="chip ' + cls + '">' + (RV_CN[st] || st || '未审') + '</span>';
 }
 
-/** 三步审核一次走完：题干 / 答案 / 解析。真实场景应分步找人签，这里给单人快速通道。 */
 async function passReview(qid) {
-  const steps = ['stem', 'answer', 'explain'];
+  // 三段顺序推进：来源授权 → 内容质量 → 发布。单人快速通道，真实复核要拆成不同人。
+  const steps = ['source', 'content', 'publish'];
   try {
     let last = null;
     for (const st of steps) {
       last = await api('/questions/' + qid + '/review',
         { method: 'POST', body: { stage: st, decision: 'passed', comment: '人工核对' } });
     }
-    toast('已过审（' + (RV_CN[last.review_state] || last.review_state) + '），现在可以发布');
+    toast('三段审核已通过（' + (RV_CN[last.review_state] || last.review_state) + '），现在可以发布');
     loadQuestions();
   } catch (e) { toast(e.message); }
 }
@@ -658,6 +717,9 @@ async function pageCompose() {
           fieldNum('c-judge', '判断', Math.min(0, by.judge.length), by.judge.length) +
           fieldNum('c-short', '简答', Math.min(2, by.short.length), by.short.length) +
         '</div>' +
+        '<div class="field"><label>用途</label><select id="c-mode">' +
+          '<option value="exam">正式考试（只抽通过三段审核的题）</option>' +
+          '<option value="practice">自己练习（允许未过审的题）</option></select></div>' +
         '<div class="grid3">' +
           '<div class="field"><label>难度</label><select id="c-diff"><option value="">不限</option>' +
             '<option value="easy">简单</option><option value="medium">中等</option><option value="hard">困难</option></select></div>' +
@@ -682,6 +744,7 @@ async function pageCompose() {
     '</div>';
 
   $('#c-go').onclick = async () => {
+    const paperMode = $('#c-mode').value || 'exam';
     const cfg = {
       n_choice: Number($('#c-choice').value || 0),
       n_blank: Number($('#c-blank').value || 0),
@@ -699,7 +762,7 @@ async function pageCompose() {
     }
     $('#c-go').disabled = true;
     try {
-      const r = await api('/papers', { method: 'POST', body: { title: $('#c-title').value.trim() || '未命名试卷', config: cfg, mode: 'exam' } });
+      const r = await api('/papers', { method: 'POST', body: { title: $('#c-title').value.trim() || '未命名试卷', config: cfg, mode: paperMode } });
       let msg = '已生成 ' + r.count + ' 道题、共 ' + r.total + ' 分';
       if (r.shortage && r.shortage.length) {
         msg += '；缺：' + r.shortage.map((s) => TYPE_CN[s.type] + '差 ' + (s.need - s.got) + ' 道').join('、');
@@ -1168,6 +1231,86 @@ async function pageAccount() {
   if (t) { await boot(); }
   else { showAuth(); }
 })();
+
+
+/** 过审前问一句来源许可——这是评审要求「来源不清不得发布」的落点。 */
+function pickLicense() {
+  return new Promise((resolve) => {
+    modal('确认这些题的来源',
+      '<div class="field"><label>这些题目来自哪里</label>' +
+      '<select id="lic-type" class="btn" style="width:100%">' +
+      '<option value="own">我自己写的 / 自己的讲义（own）</option>' +
+      '<option value="authorized">有授权的材料（authorized）</option>' +
+      '<option value="public">公开可用的题库（public）</option>' +
+      '<option value="unknown">来源不明（unknown，不能发布）</option></select></div>' +
+      '<div class="notice" style="margin-top:10px">选 unknown 的题会被跳过，不会进入正式考试。</div>',
+      '<button class="btn" data-close id="lic-cancel">取消</button>' +
+      '<button class="btn primary" id="lic-ok">确认过审</button>');
+    $('#lic-ok').onclick = () => { const v = $('#lic-type').value; closeModal(); resolve(v); };
+    $('#lic-cancel').onclick = () => { closeModal(); resolve(null); };
+  });
+}
+
+/* ---------------------------------------------------------------- 编程训练 */
+async function pageProgramming() {
+  let d;
+  try {
+    d = await api('/programming');
+  } catch (e) {
+    $('#view').innerHTML = head('编程训练', '外部题库索引') + errBox(e);
+    return;
+  }
+  const stats = d.stats || [];
+  const total = stats.reduce((a, x) => a + (x.n || 0), 0);
+  const health = stats.map((x) => x.platform + '：' + (HEALTH_CN[x.health] || x.health)).join('　') || '尚未同步';
+  const last = stats.map((x) => x.checked).filter(Boolean).sort().pop();
+
+  const byTags = {};
+  (d.problems || []).forEach((p) => (p.tags || []).forEach((t) => { byTags[t] = (byTags[t] || 0) + 1; }));
+  const topTags = Object.keys(byTags).sort((a, b) => byTags[b] - byTags[a]).slice(0, 8);
+
+  const rows = (d.problems || []).map((p) => {
+    const diff = p.difficulty == null ? '—' : p.difficulty;
+    const cls = p.difficulty == null ? '' : p.difficulty <= 1000 ? 'ok' : p.difficulty <= 1600 ? 'info' : 'warn';
+    return '<tr><td style="width:34px"><svg width="16" height="16"><use href="#i-code"/></svg></td>' +
+      '<td><a href="' + esc(p.url) + '" target="_blank" rel="noopener"><b>' + esc(p.title) + '</b></a>' +
+      '<div class="small muted">' + esc(p.platform) + ' · ' + esc(p.external_id) + '</div></td>' +
+      '<td><span class="chip ' + cls + '">' + diff + '</span></td>' +
+      '<td class="small muted">' + (p.solved_count ? p.solved_count.toLocaleString() + ' 人通过' : '—') + '</td>' +
+      '<td class="small muted">' + (p.tags || []).slice(0, 3).join(' / ') + '</td></tr>';
+  }).join('');
+
+  const road = (d.roadmap || []).map((r, i) =>
+    '<div class="kv"><span class="k">' + String(i + 1).padStart(2, '0') + ' ' + esc(r[0]) + '</span>' +
+    '<span>' + esc(r[1]) + '</span><span class="small muted">' + (r[2] || []).length + ' 道索引题</span></div>').join('');
+
+  $('#view').innerHTML = head('编程训练',
+    '只做题目索引与跳转，不复制第三方题面，也不自建判题',
+    '<button class="btn" id="b-sync-cf">同步 Codeforces</button> <button class="btn" id="b-sync-at">同步 AtCoder</button>') +
+    '<div class="grid4" style="margin-bottom:14px">' +
+      stat(total, '索引题目', '来自 ' + (stats.length || 0) + ' 个平台') +
+      stat(topTags.length, '标签主题', topTags.slice(0, 3).join(' / ') || '—') +
+      stat((d.roadmap || []).length, '训练专题', '按难度递进') +
+      stat(last ? fmtTime(last) : '—', '最近同步', health) +
+    '</div>' +
+    '<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>训练路线</h3>' +
+      '<span class="r sub">按专题推进，点题目去代码平台刷</span></div><div class="card-b">' + road + '</div></div>' +
+    '<div class="card"><div class="card-h"><h3>题目索引</h3>' +
+      '<span class="r sub">按难度升序；外链打不开会标 blocked，不代表题目不存在</span></div>' +
+      (rows ? '<table class="tb"><thead><tr><th></th><th>题目</th><th>难度</th><th>通过数</th><th>标签</th></tr></thead><tbody>' +
+        rows + '</tbody></table>'
+        : '<div class="empty"><b>还没有索引</b>点上面的「同步 Codeforces」拉一批回来。</div>') + '</div>';
+
+  const sync = async (platform) => {
+    try {
+      const r = await api('/programming/sync', { method: 'POST', body: { platform } });
+      toast('同步完成：新增 ' + r.added + ' 条，更新 ' + r.updated + ' 条（' + (HEALTH_CN[r.health] || r.health) + '）');
+      render();
+    } catch (e) { toast(e.message, 5000); }
+  };
+  $('#b-sync-cf').onclick = () => sync('codeforces');
+  $('#b-sync-at').onclick = () => sync('atcoder');
+}
 
 /* ---------------------------------------------------------------- AI 模型中心 */
 async function pageModels() {
