@@ -258,6 +258,21 @@
           default_model: 'qwen2.5:7b', tier: 'local', capabilities: ['text', 'json'] },
       ] };
     }
+    if (rawPath === '/programming') {
+      const probs = (D.programming || []);
+      const by = {};
+      probs.forEach((x) => { by[x.platform] = (by[x.platform] || 0) + 1; });
+      return { ok: true,
+        stats: Object.keys(by).map((k) => ({ platform: k, n: by[k], health: 'active',
+          checked: probs.find((x) => x.platform === k).last_checked_at })),
+        problems: probs.slice().sort((a, b) => (a.difficulty || 9999) - (b.difficulty || 9999)).slice(0, 60),
+        roadmap: D.roadmap || [] };
+    }
+    if (rawPath === '/programming/sync') {
+      const e = new Error('静态演示版不能同步外部题库，跑本机 start.bat');
+      e.status = 400; e.data = { ok: false, error: e.message };
+      throw e;
+    }
     if (rawPath === '/papers') return {
       ok: true,
       papers: (D.papers || []).map((p) => Object.assign({}, p, {
