@@ -167,6 +167,60 @@
 
 
     // ---- AI 模型中心（只读演示：写操作会提示需要完整版）
+    // ---- 词汇：判定与调度都在浏览器里跑，但用的是同一套 SM-2 参数
+    if (rawPath === '/vocab/words') {
+      const kw = (q.get('q') || '').toLowerCase();
+      const list = (D.vocab?.senses) || [];
+      return { ok: true, words: kw ? list.filter((w) => (w.word + w.meaning).toLowerCase().indexOf(kw) >= 0) : list };
+    }
+    if (rawPath === '/vocab/stats') {
+      const V = window.ZHIKAO_VOCAB, now = Date.now();
+      const cards = (D.vocab?.cards) || [];
+      const due = cards.filter((c) => (c.due_at || 0) <= now);
+      const fresh = cards.filter((c) => !c.last_at);
+      const att = (D.vocab?.attempts) || [];
+      const byDay = {};
+      att.forEach((a) => {
+        const d = new Date(a.at).toISOString().slice(0, 10);
+        byDay[d] = byDay[d] || { d: d, n: 0, ok: 0 };
+        byDay[d].n += 1; byDay[d].ok += a.ok ? 1 : 0;
+      });
+      return { ok: true, pool: (D.vocab?.senses || []).length, learned: cards.length,
+        mastered: cards.filter((c) => V.mastery(c) >= 0.8).length,
+        weak: cards.filter((c) => V.mastery(c) < 0.35).length,
+        plan: { due: due.length, new: fresh.length, weak: cards.filter((c) => V.mastery(c) < 0.35).length,
+                target: 20, suggest: Math.min(20, due.length + Math.min(10, fresh.length)),
+                next_due_at: due.length ? Math.min.apply(null, due.map((c) => c.due_at)) : null },
+        week: Object.values(byDay).sort((a, b) => (a.d < b.d ? -1 : 1)).slice(-7) };
+    }
+    if (rawPath === '/vocab/session') {
+      const now = Date.now(), lim = Math.min(50, +(q.get('limit') || 20));
+      const senses = {};
+      (D.vocab?.senses || []).forEach((w) => { senses[w.id] = w; });
+      const cards = (D.vocab?.cards || []).filter((c) => senses[c.sense_id]);
+      const due = cards.filter((c) => (c.due_at || 0) <= now).sort((a, b) => (a.due_at || 0) - (b.due_at || 0));
+      const picked = due.slice(0, lim);
+      return { ok: true, mode: 'due', total: cards.length,
+        cards: picked.map((c) => {
+          const w = senses[c.sense_id];
+          return { card_id: c.id, direction: c.direction, hint: w.pos || '',
+                   prompt: c.direction === 'cn2en' ? w.meaning : w.word, state: c };
+        }),
+        empty: picked.length ? undefined : '演示数据里到期的卡都练完了。完整版可以随时加词。' };
+    }
+    if (rawPath === '/vocab/answer') {
+      const V = window.ZHIKAO_VOCAB, now = Date.now();
+      const sense = (D.vocab?.senses || []).find((w) => (D.vocab?.cards || [])
+        .some((c) => c.id === body.card_id && c.sense_id === w.id));
+      const card = (D.vocab?.cards || []).find((c) => c.id === body.card_id);
+      if (!card || !sense) { const e = new Error('卡片不存在'); e.status = 404; e.data = { ok: false, error: '卡片不存在' }; throw e; }
+      const r = V.check(sense, card.direction, body.input);
+      const st = V.schedule(card, r.ok, r.score, now);
+      Object.assign(card, st);
+      return { ok: true, correct: r.ok, score: r.score, hint: r.hint,
+               matched: r.matched, expected: r.expected, interval: st.interval,
+               next_due_at: st.due_at, mastery: V.mastery(st), state: st };
+    }
     if (rawPath === '/models') {
       return { ok: true,
         providers: [
@@ -315,4 +369,79 @@
   }
 
   window.ZHIKAO_DEMO = { isDemo: true, api, data: D };
+})();
+
+/* ---------------------------------------------------------------- 词汇（本地判定 + 调度） */
+(function () {
+  const V = (window.ZHIKAO_VOCAB = {});
+  const DAY = 86400000;
+
+  V.normEn = (s) => String(s || '').trim().toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u2013\u2014\u2212\uff0d]/g, '-')
+    .replace(/\s+/g, ' ');
+  V.normCn = (s) => {
+    let t = String(s || '').trim();
+    '，。、；：！？（）()【】[]“”"\'·…—－- '.split('').forEach((ch) => { t = t.split(ch).join(''); });
+    return t.split('').filter((ch) => '的地得了着过之其'.indexOf(ch) < 0).join('').replace(/\s+/g, '');
+  };
+  V.alt = (s) => String(s || '').replace(/[（(][^）)]*[）)]/g, '').split(/[、/;；,，]|或/).map((x) => x.trim()).filter(Boolean);
+
+  function lev(a, b) {
+    if (a === b) return 0;
+    if (a.length < b.length) { const t = a; a = b; b = t; }
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] !== b[j - 1] ? 1 : 0)));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  V.check = function (sense, dir, input) {
+    const raw = String(input || '').trim();
+    if (dir === 'cn2en') {
+      const exp = sense.word, cands = [exp].concat(sense.alt || []);
+      if (!raw) return { ok: false, score: 0, expected: exp, hint: '没有作答' };
+      const u = V.normEn(raw);
+      for (const c of cands) if (u === V.normEn(c)) return { ok: true, score: 1, matched: c, expected: exp, hint: '' };
+      const best = cands.reduce((a, c) => (lev(u, V.normEn(c)) < lev(u, V.normEn(a)) ? c : a), cands[0]);
+      if (V.normEn(best).length >= 4 && lev(u, V.normEn(best)) === 1)
+        return { ok: false, score: 0.6, matched: best, expected: exp, hint: '拼写差一个字母：' + best };
+      return { ok: false, score: 0, expected: exp, hint: '正确答案是 ' + exp };
+    }
+    const exp = sense.meaning, cands = [exp].concat(V.alt(exp), sense.alt || []);
+    if (!raw) return { ok: false, score: 0, expected: exp, hint: '没有作答' };
+    const u = V.normCn(raw);
+    for (const c of cands) {
+      const nc = V.normCn(c);
+      if (nc && (u === nc || (nc.length >= 2 && u.indexOf(nc) >= 0) || (u.length >= 2 && nc.indexOf(u) >= 0)))
+        return { ok: true, score: 1, matched: c, expected: exp, hint: '' };
+    }
+    return { ok: false, score: 0, expected: exp, hint: '参考答案：' + exp };
+  };
+
+  V.schedule = function (st, ok, part, now) {
+    now = now || Date.now();
+    let ease = +st.ease || 2.5, interval = +st.interval || 0, reps = +st.reps || 0;
+    let lapses = +st.lapses || 0, streak = +st.streak || 0, best = +st.best_streak || 0;
+    const passed = ok || (part || 0) >= 0.6;
+    if (passed) {
+      reps += 1; streak += 1; best = Math.max(best, streak); ease = Math.min(3.0, ease + 0.1);
+      interval = reps === 1 ? 1 : reps === 2 ? 6 : Math.max(1, Math.round(interval * ease));
+      interval = Math.min(interval, 180);
+    } else {
+      lapses += 1; reps = 0; streak = 0; ease = Math.max(1.3, ease - 0.2); interval = 1;
+    }
+    return { ease: +ease.toFixed(3), interval, reps, lapses, streak, best_streak: best,
+             due_at: now + interval * DAY, last_at: now };
+  };
+
+  V.mastery = function (st) {
+    const reps = +st.reps || 0, interval = +st.interval || 0, lapses = +st.lapses || 0, ease = +st.ease || 2.5;
+    const base = Math.min(1, (interval / 30) * 0.6 + Math.min(reps, 6) / 6 * 0.4);
+    return +Math.max(0, Math.min(1, base - Math.min(0.4, lapses * 0.08) + (ease - 1.3) / 1.7 * 0.15)).toFixed(3);
+  };
 })();
