@@ -262,11 +262,20 @@
       const probs = (D.programming || []);
       const by = {};
       probs.forEach((x) => { by[x.platform] = (by[x.platform] || 0) + 1; });
+      const LINKS = (D.platforms || []).filter((p) => p.id !== 'codeforces');
+      const alias = D.tag_alias || {};
+      const linkFor = (tag) => {
+        if (!tag) return [];
+        const q = alias[String(tag).toLowerCase()] || tag;
+        return LINKS.map((p) => ({ id: p.id, name: p.name, q: q,
+          url: (p.search || '').replace('{q}', encodeURIComponent(q).replace(/%20/g, '+')) }));
+      };
       return { ok: true,
         stats: Object.keys(by).map((k) => ({ platform: k, n: by[k], health: 'active',
           checked: probs.find((x) => x.platform === k).last_checked_at })),
-        problems: probs.slice().sort((a, b) => (a.difficulty || 9999) - (b.difficulty || 9999)).slice(0, 60),
-        roadmap: D.roadmap || [] };
+        problems: probs.slice().sort((a, b) => (a.difficulty || 9999) - (b.difficulty || 9999))
+          .slice(0, 60).map((x) => Object.assign({}, x, { links: linkFor((x.tags || [])[0]) })),
+        roadmap: D.roadmap || [], platforms: D.platforms || [], tag_alias: alias };
     }
     if (rawPath === '/programming/sync') {
       const e = new Error('静态演示版不能同步外部题库，跑本机 start.bat');
