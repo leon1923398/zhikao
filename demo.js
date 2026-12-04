@@ -174,6 +174,20 @@
       const list = (D.vocab?.senses) || [];
       return { ok: true, words: kw ? list.filter((w) => (w.word + w.meaning).toLowerCase().indexOf(kw) >= 0) : list };
     }
+    if (rawPath.indexOf('/vocab/word/') === 0) {
+      const word = decodeURIComponent(rawPath.slice('/vocab/word/'.length));
+      const senses = ((D.vocab?.senses) || []).filter((x) => x.word.toLowerCase() === word.toLowerCase());
+      const links = senses.length ? (senses[0].links || []) : [];
+      const grouped = { synonym: [], family: [], lookalike: [] };
+      links.forEach((l) => { (grouped[l.relation] = grouped[l.relation] || []).push(l.related); });
+      const cards = ((D.vocab?.cards) || []).filter((c) => senses.some((x) => x.id === c.sense_id));
+      const V = window.ZHIKAO_VOCAB;
+      const stage = V.stageOf(cards);
+      return { ok: true, word: word, senses: senses, links: grouped, cards: cards.length,
+               stage: stage.stage, stage_cn: stage.cn,
+               memory_strength: Math.round((cards[0]?.memory_strength || 0) * 10) / 10,
+               interval: V.intervalDays(cards) };
+    }
     if (rawPath === '/vocab/stats') {
       const V = window.ZHIKAO_VOCAB, now = Date.now();
       const cards = (D.vocab?.cards) || [];
@@ -218,9 +232,11 @@
       const r = V.check(sense, card.direction, body.input);
       const st = V.schedule(card, r.ok, r.score, now);
       Object.assign(card, st);
+      const sg = V.stageOf([st]);
       return { ok: true, correct: r.ok, score: r.score, hint: r.hint,
                matched: r.matched, expected: r.expected, interval: st.interval,
-               next_due_at: st.due_at, mastery: V.mastery(st), state: st };
+               next_due_at: st.due_at, mastery: V.mastery(st), state: st,
+               stage: sg.stage, stage_cn: sg.cn, memory_strength: st.memory_strength };
     }
     if (rawPath === '/models') {
       return { ok: true,
