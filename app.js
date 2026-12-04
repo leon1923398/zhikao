@@ -148,6 +148,7 @@ $('#a-submit').onclick = async () => {
       { method: 'POST', body: { email, password: pass, name, invite } });
     setToken(d.token);
     await boot();
+    if (d.vip && d.vip.is_vip) showVipWelcome(d.vip);
   } catch (e) {
     msg.textContent = e.message;
     msg.hidden = false;
@@ -167,8 +168,11 @@ async function boot() {
     S.user = me.user; S.balance = me.balance; S.ai = me.ai; S.caps = me.caps;
     $('#auth').hidden = true;
     $('#app').hidden = false;
-    $('#foot-user').textContent = S.user.name + ' · ' + ({ user: '学习者', teacher: '教师', admin: '管理员' }[S.user.role] || S.user.role);
-    $('#foot-bal').textContent = '额度 ' + S.balance + ' 点';
+    $('#foot-user').innerHTML = esc(S.user.name) + ' · ' +
+      ({ user: '学习者', teacher: '教师', admin: '管理员' }[S.user.role] || esc(S.user.role)) +
+      (S.user.is_vip ? ' <span class="vip-badge">' + CROWN + '终身 VIP</span>' : '');
+    $('#foot-bal').textContent = S.user && S.user.is_vip
+      ? '额度 不设限（终身 VIP）' : '额度 ' + S.balance + ' 点';
     $('#ai-badge').textContent = S.ai && S.ai.enabled ? 'AI 已接入' : '本地规则 · 未接模型';
     $('#ai-badge').className = 'chip ' + (S.ai && S.ai.enabled ? 'ok' : 'info');
     if (!location.hash) location.hash = '#/overview';
@@ -236,7 +240,8 @@ async function pageOverview() {
   const d = await api('/bootstrap');
   S.bootstrap = d;                      // 组卷/模型页要用里面的路由与能力
   S.balance = d.balance;
-  $('#foot-bal').textContent = '额度 ' + S.balance + ' 点';
+  $('#foot-bal').textContent = (S.user && S.user.is_vip)
+    ? '额度 不设限（终身 VIP）' : '额度 ' + S.balance + ' 点';
   const c = d.counts;
   const recent = d.recent || [];
   const aiProviders = (d.ai && d.ai.providers) || [];
@@ -269,7 +274,8 @@ async function pageOverview() {
       '<div class="card"><div class="card-h"><h3>运行环境</h3></div><div class="card-b">' +
         '<div class="kv"><span class="k">模型</span><span>' + aiLine + '</span></div>' +
         '<div class="kv"><span class="k">解析器</span><span>' + (capList.length ? capList.join(' / ') : '仅纯文本') + '</span></div>' +
-        '<div class="kv"><span class="k">额度</span><span>' + S.balance + ' 点（解析 3 / 出题 5 / 批改 1 每道）</span></div>' +
+        '<div class="kv"><span class="k">额度</span><span>' + (S.user && S.user.is_vip
+          ? '不设限 · 终身 VIP' : S.balance + ' 点（解析 3 / 出题 5 / 批改 1 每道）') + '</span></div>' +
         '<div class="kv"><span class="k">数据</span><span>全部存在这台机器的 SQLite，不外发</span></div>' +
         '<div class="notice" style="margin:12px 0 0">' +
           (d.ai && d.ai.enabled ? '出题会先尝试模型，失败自动回落到本地规则并在 AI 用量里记一次失败。'
@@ -339,7 +345,8 @@ async function uploadFile(f) {
     const d = await api('/materials', { method: 'POST', body: fd });
     toast('已上传，正在解析');
     S.balance = d.balance;
-    $('#foot-bal').textContent = '额度 ' + S.balance + ' 点';
+    $('#foot-bal').textContent = S.user && S.user.is_vip
+      ? '额度 不设限（终身 VIP）' : '额度 ' + S.balance + ' 点';
     await loadMaterials();
     pollTask(d.task_id, loadMaterials);
   } catch (e) {
@@ -493,7 +500,8 @@ async function pageQuestions() {
         const d = await api('/questions/generate', { method: 'POST', body });
         toast('生成 ' + d.created + ' 道' + (d.rejected ? '，拦下 ' + d.rejected + ' 道' : ''), 4000);
         S.balance = d.balance;
-        $('#foot-bal').textContent = '额度 ' + S.balance + ' 点';
+        $('#foot-bal').textContent = S.user && S.user.is_vip
+      ? '额度 不设限（终身 VIP）' : '额度 ' + S.balance + ' 点';
         loadQuestions();
       } catch (e) {
         toast(e.message, 5000);
@@ -1007,6 +1015,37 @@ async function doSubmit(auto) {
   }
 }
 
+/* ---------------------------------------------------------------- 终身 VIP */
+const CROWN = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.1" ' +
+  'stroke-linejoin="round" stroke-linecap="round"><path d="M7 36h34l-2.6-17-8.4 6.2L24 12l-6 13.2L9.6 19z"/>' +
+  '<path d="M9 41h30"/></svg>';
+
+/** 注册时用了终身 VIP 邀请码，给一个像样的开场，而不是一句 toast。 */
+function showVipWelcome(info) {
+  const wrap = document.createElement('div');
+  wrap.className = 'vip-wrap';
+  const sparks = Array.from({ length: 10 }, (_, i) =>
+    '<i class="vip-spark" style="left:' + (6 + i * 9.4) + '%;top:' +
+    (10 + (i % 4) * 21) + '%;animation-delay:' + (i * 0.23).toFixed(2) + 's"></i>').join('');
+  wrap.innerHTML =
+    '<div class="vip-card">' + sparks +
+      '<div class="vip-crown">' + CROWN + '</div>' +
+      '<div class="vip-kicker">Lifetime Membership</div>' +
+      '<h2 class="vip-title">终身 VIP</h2>' +
+      '<p class="vip-sub">恭喜你成为终身VIP<br><b>欢迎欣欣学姐！</b></p>' +
+      '<div class="vip-perk">' + esc(info.note || '终身 VIP') + ' · 额度不设限</div>' +
+      '<button class="vip-btn" id="vip-go">开始使用</button>' +
+    '</div>';
+  document.body.appendChild(wrap);
+  const close = () => {
+    wrap.style.transition = 'opacity .22s';
+    wrap.style.opacity = '0';
+    setTimeout(() => wrap.remove(), 220);
+  };
+  wrap.querySelector('#vip-go').onclick = close;
+  wrap.onclick = (e) => { if (e.target === wrap) close(); };
+}
+
 /* ---------------------------------------------------------------- 结果 */
 async function pageResult(aid) {
   const d = await api('/attempts/' + aid);
@@ -1160,7 +1199,8 @@ async function pageLearn() {
 async function pageAccount() {
   const [q, u] = await Promise.all([api('/quota'), api('/usage')]);
   S.balance = q.balance;
-  $('#foot-bal').textContent = '额度 ' + S.balance + ' 点';
+  $('#foot-bal').textContent = (S.user && S.user.is_vip)
+    ? '额度 不设限（终身 VIP）' : '额度 ' + S.balance + ' 点';
   const isTeacher = S.user && (S.user.role === 'teacher' || S.user.role === 'admin');
   let invBlock = '';
   if (isTeacher) {
@@ -1492,9 +1532,10 @@ async function pageVocab() {
   $('#view').innerHTML = head('词汇训练',
     '双向背词：看英文答中文、看中文答英文。判定在服务端，答对答错都按间隔重复排下一次复习。',
     '<span class="qnav" style="display:inline-flex;gap:6px;margin-right:8px">' +
-      '<button class="btn sm" data-vm="due">到期</button>' +
-      '<button class="btn sm" data-vm="new">新词</button>' +
-      '<button class="btn sm" data-vm="weak">薄弱</button></span>' +
+      // 内联样式兜底：这三个按钮曾因外层 flex 压缩被裁字，直接钉死
+      '<button class="btn sm" data-vm="due" style="flex:none;min-width:58px;padding:0 12px">到期</button>' +
+      '<button class="btn sm" data-vm="new" style="flex:none;min-width:58px;padding:0 12px">新词</button>' +
+      '<button class="btn sm" data-vm="weak" style="flex:none;min-width:58px;padding:0 12px">薄弱</button></span>' +
     '<button class="btn" id="b-vocab-add">加入一批词</button><button class="btn primary" id="b-vocab-start">开始今日练习</button>') +
 
     '<div class="grid4" style="margin-bottom:14px">' +
