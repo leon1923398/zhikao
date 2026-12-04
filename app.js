@@ -539,13 +539,12 @@ async function loadQuestions() {
             ? '<div class="small" style="color:#9a6a12">' + q.quality.issues.map((i) => esc(i.msg)).join('；') + '</div>' : '') +
           '</td><td><span class="chip">' + (TYPE_CN[q.type] || q.type) + '</span></td>' +
           '<td class="num">' + q.score + '</td><td class="small muted">' + esc(q.kp || '—') + '</td>' +
-          '<td>' + (q.status === 'published' ? '<span class="chip ok">已发布</span>'
-            : q.status === 'rejected' ? '<span class="chip bad">被拦下</span>'
-            : q.status === 'review' ? '<span class="chip warn">待审</span>' : '<span class="chip">草稿</span>') + '</td>' +
+          '<td>' + qStatusChip(q) + '</td>' +
           '<td style="white-space:nowrap"><button class="btn sm" data-edit="' + q.id + '">改</button> ' +
-          (q.status === 'published'
-            ? '<button class="btn sm" data-unpub="' + q.id + '">下架</button>'
-            : '<button class="btn sm primary" data-pub="' + q.id + '">发布</button>') + '</td></tr>').join('') +
+          (q.review_state !== 'passed' ? '<button class="btn sm primary" data-rv="' + q.id + '">过审</button>'
+            : q.status === 'published'
+              ? '<button class="btn sm" data-unpub="' + q.id + '">下架</button>'
+              : '<button class="btn sm primary" data-pub="' + q.id + '">发布</button>') + '</td></tr>').join('') +
         '</tbody></table>'
         : '<div class="empty"><b>这个筛选下没有题目</b>换个状态看看，或者先生成一批。</div>');
     S.cache.qs = {};
@@ -553,9 +552,47 @@ async function loadQuestions() {
     $$('#q-list [data-edit]').forEach((b) => b.onclick = () => editQuestion(Number(b.getAttribute('data-edit'))));
     $$('#q-list [data-pub]').forEach((b) => b.onclick = () => setQStatus(Number(b.getAttribute('data-pub')), 'published'));
     $$('#q-list [data-unpub]').forEach((b) => b.onclick = () => setQStatus(Number(b.getAttribute('data-unpub')), 'draft'));
+    $$('#q-list [data-rv]').forEach((b) => b.onclick = () => passReview(Number(b.getAttribute('data-rv'))));
   } catch (e) {
     $('#q-list').innerHTML = '<div class="notice bad">' + esc(e.message) + '</div>';
   }
+}
+
+
+
+/** 一道题在列表里只显示一个主状态，优先级：驳回 > 已发布 > 待审 > 草稿。 */
+function qStatusChip(q) {
+  const rv = q.review_state || 'pending';
+  if (rv === 'rejected') return '<span class="chip bad">已驳回</span>';
+  if (rv === 'revise') return '<span class="chip warn">待修改</span>';
+  if (q.status === 'published' && rv === 'passed') return '<span class="chip ok">已发布</span>';
+  if (q.status === 'published') return '<span class="chip warn">已发布·未过审</span>';
+  if (q.status === 'rejected') return '<span class="chip bad">质量不过关</span>';
+  if (rv === 'passed') return '<span class="chip info">已过审·未发布</span>';
+  if (q.status === 'review') return '<span class="chip warn">待审</span>';
+  return '<span class="chip">草稿</span>';
+}
+
+const RV_CN = { pending: '未审', passed: '已过审', rejected: '已驳回', revise: '待修改' };
+
+function rvChip(st) {
+  const k = st || 'pending';
+  const cls = k === 'passed' ? 'ok' : k === 'rejected' ? 'bad' : k === 'revise' ? 'warn' : '';
+  return '<span class="chip ' + cls + '">' + (RV_CN[k] || k) + '</span>';
+}
+
+/** 三步审核一次走完：题干 / 答案 / 解析。真实场景应分步找人签，这里给单人快速通道。 */
+async function passReview(qid) {
+  const steps = ['stem', 'answer', 'explain'];
+  try {
+    let last = null;
+    for (const st of steps) {
+      last = await api('/questions/' + qid + '/review',
+        { method: 'POST', body: { stage: st, decision: 'passed', comment: '人工核对' } });
+    }
+    toast('已过审（' + (RV_CN[last.review_state] || last.review_state) + '），现在可以发布');
+    loadQuestions();
+  } catch (e) { toast(e.message); }
 }
 
 async function setQStatus(qid, status) {
@@ -986,22 +1023,26 @@ function ring(pct) {
 function itemHtml(it, canReview, aid, no) {
   const verdict = it.score >= it.full ? 'ok' : (it.score > 0 ? 'part' : 'bad');
   const mark = verdict === 'ok' ? '✓' : verdict === 'part' ? '△' : '✗';
+  // 后端 grade.py 的字段名是 correct_answer / your_answer；快照里的 answer_index 可能存成字符串
+  const mine = it.your_answer != null ? it.your_answer : it.yours;
+  const correct = it.correct_answer != null ? it.correct_answer : it.answer;
+  const ai = it.answer_index == null ? -1 : Number(it.answer_index);
   let ans = '';
   if (it.type === 'choice') {
     const opts = it.options || [];
     ans = opts.map((o, j) => {
-      const isA = j === it.answer_index;
-      const mine = String(it.yours) === String(j);
-      const cls = isA ? ' right' : (mine ? ' wrong' : '');
+      const isA = j === ai;
+      const isMine = String(mine) === String(j);
+      const cls = isA ? ' right' : (isMine ? ' wrong' : '');
       return '<div class="opt' + cls + '"><span class="k">' + 'ABCD'[j] + '</span><span>' + esc(o) + '</span>' +
         (isA ? '<span class="chip ok" style="margin-left:auto">标准答案</span>' : '') + '</div>';
     }).join('');
   } else if (it.type === 'judge') {
-    ans = '<div class="kv"><span class="k">你的作答</span><span>' + esc(it.yours === 'T' ? '正确' : it.yours === 'F' ? '错误' : '（未作答）') +
-      '</span></div><div class="kv"><span class="k">正确答案</span><span>' + esc(it.answer === 'T' ? '正确' : it.answer === 'F' ? '错误' : '—') + '</span></div>';
+    ans = '<div class="kv"><span class="k">你的作答</span><span>' + esc(mine === 'T' ? '正确' : mine === 'F' ? '错误' : '（未作答）') +
+      '</span></div><div class="kv"><span class="k">正确答案</span><span>' + esc(correct === 'T' ? '正确' : correct === 'F' ? '错误' : '—') + '</span></div>';
   } else {
-    ans = '<div class="kv"><span class="k">你的作答</span><span>' + esc(it.yours || '（未作答）') + '</span></div>' +
-      '<div class="kv"><span class="k">参考答案</span><span>' + esc(it.answer || '（原卷未给）') + '</span></div>';
+    ans = '<div class="kv"><span class="k">你的作答</span><span>' + esc(mine || '（未作答）') + '</span></div>' +
+      '<div class="kv"><span class="k">参考答案</span><span>' + esc(correct || '（原卷未给）') + '</span></div>';
   }
   const kps = (it.hit_points && it.hit_points.length) || (it.miss_points && it.miss_points.length)
     ? '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">' +
@@ -1277,7 +1318,7 @@ function credForm(providers) {
 }
 
 /* ---------------------------------------------------------------- 词汇训练 */
-let VQ = { cards: [], idx: 0, busy: false, stat: null };
+let VQ = { cards: [], idx: 0, busy: false, stat: null, mode: 'due' };
 
 async function pageVocab() {
   const [st, wd] = await Promise.all([api('/vocab/stats'), api('/vocab/words')]);
@@ -1289,6 +1330,10 @@ async function pageVocab() {
 
   $('#view').innerHTML = head('词汇训练',
     '双向背词：看英文答中文、看中文答英文。判定在服务端，答对答错都按间隔重复排下一次复习。',
+    '<span class="qnav" style="display:inline-flex;gap:6px;margin-right:8px">' +
+      '<button class="btn sm" data-vm="due">到期</button>' +
+      '<button class="btn sm" data-vm="new">新词</button>' +
+      '<button class="btn sm" data-vm="weak">薄弱</button></span>' +
     '<button class="btn" id="b-vocab-add">加入一批词</button><button class="btn primary" id="b-vocab-start">开始今日练习</button>') +
 
     '<div class="grid4" style="margin-bottom:14px">' +
@@ -1328,7 +1373,8 @@ async function pageVocab() {
           ' <span class="small muted">' + esc(w.pos || '') + '</span></span><span>' + esc(w.meaning) + '</span></div>').join('') +
       '</div></div>';
 
-  $('#b-vocab-start').onclick = () => startVocab();
+  $('#b-vocab-start').onclick = () => startVocab('due');
+  $$('[data-vm]').forEach((b) => b.onclick = () => startVocab(b.getAttribute('data-vm')));
   $('#b-vocab-add').onclick = async () => {
     const r = await api('/vocab/cards', { method: 'POST', body: { exam_profile: 'cet4' } });
     toast('加入 ' + r.added + ' 张卡');
@@ -1344,7 +1390,8 @@ async function pageVocab() {
 }
 
 async function startVocab(mode) {
-  const d = await api('/vocab/session?limit=20' + (mode ? '&mode=' + mode : ''));
+  VQ.mode = mode || 'due';
+  const d = await api('/vocab/session?limit=20&mode=' + VQ.mode);
   if (!d.cards || !d.cards.length) {
     $('#vq-box').innerHTML = '<div class="empty"><strong>' + esc(d.empty || '现在没有到期的卡') +
       '</strong>换一批新词，或者明天再来。</div>';
@@ -1364,8 +1411,11 @@ function renderVocabCard() {
   }
   $('#vq-pos').textContent = (VQ.idx + 1) + ' / ' + VQ.cards.length;
   const dirTxt = c.direction === 'cn2en' ? '看中文，写英文' : '看英文，写中文';
+  const why = VQ.mode === 'new' ? '未练过' : VQ.mode === 'weak' ? '掌握度偏低' : '已到复习时间';
+  const dueTxt = c.state && c.state.due_at ? ' · 到期 ' + fmtTime(c.state.due_at) : '';
   $('#vq-box').innerHTML =
-    '<div class="small muted" style="margin-bottom:6px">' + dirTxt + ' · ' + esc(c.hint || '') + '</div>' +
+    '<div class="small muted" style="margin-bottom:6px">' + dirTxt + ' · ' + esc(c.hint || '') +
+      ' · <span class="chip">' + why + dueTxt + '</span></div>' +
     '<div style="font-size:20px;font-weight:600;margin:10px 0 14px">' + esc(c.prompt) + '</div>' +
     '<input id="vq-in" placeholder="在这里作答，回车提交" autocomplete="off" autofocus>' +
     '<div id="vq-fb" class="notice" style="margin-top:12px;display:none"></div>' +
