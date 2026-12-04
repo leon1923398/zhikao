@@ -92,7 +92,8 @@
       // 与后端 grade.py 的 item 同构：扁平字段，前端按 it.type / it.mine / it.answer 读
       items.push(Object.assign({}, q, {
         no: i + 1, qid: q.id, type: q.type, stem: q.stem, options: q.options || [],
-        answer: q.answer, answer_index: q.answer_index, explain: q.explain || '',
+        correct_answer: q.answer, your_answer: answers[q.id] == null ? '' : answers[q.id],
+        answer_index: q.answer_index, explain: q.explain || '',
         key_points: q.key_points || [], dimension: q.dimension || '未标注',
         mine: answers[q.id] == null ? '' : answers[q.id],
       }, g));
